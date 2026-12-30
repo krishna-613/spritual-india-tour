@@ -47,6 +47,7 @@ h1{font:400 clamp(24px,4vw,44px) 'Yatra One',Georgia,serif;margin:0 0 14px}
 <div id="joy"><div id="knob"></div></div>
 <div id="act"><button id="bR">दौड़ें</button><button id="bJ">कूदें</button><button id="bS">बैठें (F)</button><button id="bE">Use (E)</button></div>
 </div>
+<div id="autoDbg" style="position:fixed;right:8px;top:calc(86px + env(safe-area-inset-top,0px));z-index:10;max-width:260px;background:#0d1330dd;border:1px solid #e0a04a88;border-radius:6px;padding:6px 8px;font:11px/1.35 monospace;color:#ffe3ad;pointer-events:none;white-space:pre-wrap">Auto GLTF: Initializing...</div>
 <div id="err" style="position:fixed;left:8px;right:8px;bottom:165px;z-index:9;pointer-events:none;font:12px monospace;color:#ffb4a0;text-align:center"></div>
 <script>addEventListener('error',e=>{if(e.message)document.getElementById('err').textContent='Error: '+e.message+' (line '+e.lineno+')'})</script>
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
@@ -57,6 +58,7 @@ h1{font:400 clamp(24px,4vw,44px) 'Yatra One',Georgia,serif;margin:0 0 14px}
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
 <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/objects/Reflector.js"></script>
+<script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
 <script>
 const T=THREE,$=id=>document.getElementById(id),R=(a=1,b=0)=>b+Math.random()*(a-b),V=(x,y,z)=>new T.Vector3(x,y,z),C=h=>new T.Color(h).convertSRGBToLinear();
 const ren=new T.WebGLRenderer({powerPreference:'high-performance'});ren.domElement.id='c';document.body.prepend(ren.domElement);
@@ -354,10 +356,185 @@ function drive(segs,a,b){const key=q=>q.map(Math.round).join(),N={},link=(p,q)=>
  const s0=key(A.q),e=key(B.q),dist={[s0]:0},prev={},todo=new Set(Object.keys(N));while(todo.size){let c;for(const k of todo)if(k in dist&&(c===undefined||dist[k]<dist[c]))c=k;if(c===undefined||c===e)break;todo.delete(c);for(const n of N[c].e){const d=dist[c]+Math.hypot(N[n].p[0]-N[c].p[0],N[n].p[1]-N[c].p[1]);if(!(n in dist)||d<dist[n]){dist[n]=d;prev[n]=c}}}
  const path=[];for(let k=e;k&&N[k];k=prev[k])path.unshift(N[k].p);return[A.q,...path,B.q,b]}
 const VROAD=[[[32,-68],[32,-98]],[[-30,-98],[32,-98]],[[32,-98],[65,-98]],[[32,-98],[32,-157]],[[12,-157],[32,-157]],[[32,-157],[32,-190]],[[32,-190],[93,-190]]];
-function ride3(sc=scene){const g=new T.Group(),P=(c,x,y,z,w,h,d,ge=G.box)=>{const m=part(g,ge,c,x,y,z,w,h,d);m.material=metal(c);return m};
- P('#167a44',0,.7,-.35,1.5,.65,1.6);P('#167a44',0,.75,.85,.8,.6,.8);P('#f4c20d',0,1.06,-.35,1.54,.1,1.64);P('#f4c20d',0,2.15,-.2,1.6,.14,2);P('#167a44',0,1.6,-1.1,1.5,1,.1);for(const x of[-.7,.7]){P('#c8ced4',x,1.55,.75,.06,1.2,.06);P('#c8ced4',x,1.55,-.3,.06,1.2,.06)}P('#c8ced4',0,1.35,.95,1,.06,.06);P('f',0,.95,1.28,.2,.16,.05);P('#222222',0,.9,-.75,1.3,.25,.5);
- for(const[x,z]of[[-.75,-.75],[.75,-.75],[0,1.1]]){const w=P('#101010',x,.32,z,1,1,1,new T.CylinderGeometry(.32,.32,.2,14));w.rotation.z=1.5708;P('#c8ced4',x,.32,z,.24,.14,.14)}
- const d=person('#b08a50','#4a4030',0,.3,.35);sit(d);d.a.forEach(a=>a.rotation.x=-1.1);g.add(d);sc.add(g);return g}
+// Cached glTF auto-rickshaw loader & material/alignment normalization
+const AUTO_GLTF_URL='https://cdn.jsdelivr.net/gh/krishna-613/spritual-india-tour@main/autor/scene.gltf';
+let autoTemplate=null,autoLoading=false,autoRides=[],autoStatus='Initializing...',autoErr='',autoDims='';
+function updateAutoDbg(){
+ const el=$('autoDbg');if(!el)return;
+ const active=autoRides.filter(g=>g&&g.parent);
+ const replaced=active.filter(g=>g.userData&&g.userData.hasGLTF).length;
+ let txt='Auto GLTF: '+autoStatus+'\nReplaced: '+replaced+' / '+active.length;
+ if(autoDims)txt+='\nSize: '+autoDims;
+ if(autoErr)txt+='\nError: '+autoErr;
+ el.textContent=txt;
+ el.style.borderColor=autoErr?'#ff6b6b':(autoTemplate?'#7ed957':'#e0a04a88');
+}
+function applyAutoModel(g){
+ if(!autoTemplate||!g||!g.parent||g.userData.hasGLTF)return;
+ if(g.userData.fallback){
+  g.userData.fallback.visible=false;
+  g.remove(g.userData.fallback);
+  g.userData.fallback=null;
+ }
+ const m=autoTemplate.clone(true);
+ m.visible=true;
+ m.traverse(n=>{if(n.isMesh){n.visible=true;n.frustumCulled=false;n.castShadow=true;n.receiveShadow=true}});
+ g.add(m);g.userData.hasGLTF=true;
+ updateAutoDbg();
+}
+function loadAutoModel(){
+ if(autoTemplate||autoLoading)return;
+ if(typeof T.GLTFLoader!=='function'){
+  autoStatus='Failed (Fallback)';
+  autoErr='THREE.GLTFLoader not loaded';
+  console.error('[AutoGLTF] THREE.GLTFLoader is not available; keeping primitive auto-rickshaw fallback.');
+  updateAutoDbg();
+  return;
+ }
+ autoLoading=true;
+ autoStatus='Loading...';
+ autoErr='';
+ updateAutoDbg();
+ try{
+  const loader=new T.GLTFLoader();
+  loader.setCrossOrigin('anonymous');
+  console.log('[AutoGLTF] Loading:',AUTO_GLTF_URL);
+  loader.load(AUTO_GLTF_URL,gltf=>{
+   try{
+    const root=gltf&&gltf.scene;
+    if(!root)throw new Error('gltf.scene is empty');
+    let meshCount=0;
+    // Preserve original textures/materials while fixing double-sided faces,
+    // opaque depth-write/transparency artifacts, and excessive metalness without an envMap
+    root.traverse(node=>{
+     if(!node.isMesh)return;
+     meshCount++;
+     if(node.geometry&&!node.geometry.attributes.normal)node.geometry.computeVertexNormals();
+     node.visible=true;node.frustumCulled=false;
+     node.castShadow=true;node.receiveShadow=true;
+     const mats=Array.isArray(node.material)?node.material:[node.material];
+     mats.forEach(mat=>{
+      if(!mat)return;
+      mat.side=T.DoubleSide;
+      const isGlass=/glass|window|windshield/i.test((mat.name||'')+' '+(node.name||''));
+      if(!isGlass){
+       if(mat.transparent||mat.opacity<1){mat.transparent=false;mat.opacity=1;mat.alphaTest=0}
+       mat.depthWrite=true;
+      }else{
+       mat.depthWrite=false;
+      }
+      if(typeof mat.metalness==='number'&&mat.metalness>0.45)mat.metalness=0.45;
+      if(typeof mat.roughness==='number'&&mat.roughness<0.3)mat.roughness=0.3;
+      if(mat.map)mat.map.encoding=T.sRGBEncoding;
+      mat.needsUpdate=true;
+     });
+    });
+    // Align vehicle length along +Z (matching Math.atan2(dx, dz) driving direction)
+    root.updateMatrixWorld(true);
+    let box=new T.Box3().setFromObject(root),size=box.getSize(new T.Vector3());
+    if(size.x>size.z){
+     root.rotation.y=Math.PI/2;
+    }
+    // Rotate visual model 180° around Y so front headlight/windshield faces +Z movement direction
+    root.rotation.y+=Math.PI;
+    root.updateMatrixWorld(true);
+    box=new T.Box3().setFromObject(root);
+    size=box.getSize(new T.Vector3());
+    const center=box.getCenter(new T.Vector3());
+    // Scale to realistic human proportions (~3.45m length, >=2.24m roof height for seated clearance)
+    const scale=Math.max(3.45/Math.max(size.z,0.001),2.24/Math.max(size.y,0.001));
+    const pivot=new T.Group();
+    pivot.position.set(-center.x,-box.min.y,-center.z);
+    pivot.add(root);
+    const wrap=new T.Group();
+    wrap.scale.setScalar(scale);
+    wrap.add(pivot);
+    wrap.updateMatrixWorld(true);
+    const fSize=new T.Box3().setFromObject(wrap).getSize(new T.Vector3());
+    autoDims=fSize.x.toFixed(2)+'×'+fSize.y.toFixed(2)+'×'+fSize.z.toFixed(2)+' ('+meshCount+'m)';
+    autoTemplate=wrap;
+    autoLoading=false;
+    autoStatus='Loaded';
+    autoRides=autoRides.filter(g=>g&&g.parent);
+    autoRides.forEach(applyAutoModel);
+    updateAutoDbg();
+    console.log('[AutoGLTF] Loaded & applied to',autoRides.length,'vehicles. Final size:',autoDims);
+   }catch(procErr){
+    autoLoading=false;
+    autoStatus='Process Error (Fallback)';
+    autoErr=procErr&&procErr.message?procErr.message:String(procErr);
+    console.error('[AutoGLTF] Error processing auto-rickshaw glTF model:',procErr);
+    if($('err'))$('err').textContent='Auto-rickshaw model error: '+autoErr;
+    updateAutoDbg();
+   }
+  },xhr=>{
+   if(xhr&&xhr.total){autoStatus='Loading '+Math.round(xhr.loaded/xhr.total*100)+'%';updateAutoDbg()}
+  },err=>{
+   autoLoading=false;
+   autoStatus='Load Failed (Fallback)';
+   autoErr=err&&err.message?err.message:(err&&err.target&&err.target.status?'HTTP '+err.target.status:String(err));
+   console.error('[AutoGLTF] Failed to load auto-rickshaw glTF model from '+AUTO_GLTF_URL,err);
+   if($('err'))$('err').textContent='Auto-rickshaw GLTF load failed (using fallback): '+autoErr;
+   updateAutoDbg();
+  });
+ }catch(e){
+  autoLoading=false;
+  autoStatus='Init Error (Fallback)';
+  autoErr=e&&e.message?e.message:String(e);
+  console.error('[AutoGLTF] GLTFLoader initialization failed:',e);
+  updateAutoDbg();
+ }
+}
+addEventListener('load',()=>{if(!autoTemplate&&!autoLoading)loadAutoModel();updateAutoDbg()});
+function ride3(sc=scene){
+ const g=new T.Group();
+ if(!autoTemplate){
+  const fb=new T.Group(),P=(c,x,y,z,w,h,d,ge=G.box)=>{const m=part(fb,ge,c,x,y,z,w,h,d);m.material=metal(c);return m};
+  P('#167a44',0,.7,-.35,1.5,.65,1.6);P('#167a44',0,.75,.85,.8,.6,.8);P('#f4c20d',0,1.06,-.35,1.54,.1,1.64);P('#f4c20d',0,2.15,-.2,1.6,.14,2);P('#167a44',0,1.6,-1.1,1.5,1,.1);for(const x of[-.7,.7]){P('#c8ced4',x,1.55,.75,.06,1.2,.06);P('#c8ced4',x,1.55,-.3,.06,1.2,.06)}P('#c8ced4',0,1.35,.95,1,.06,.06);P('f',0,.95,1.28,.2,.16,.05);P('#222222',0,.9,-.75,1.3,.25,.5);
+  for(const[x,z]of[[-.75,-.75],[.75,-.75],[0,1.1]]){const w=P('#101010',x,.32,z,1,1,1,new T.CylinderGeometry(.32,.32,.2,14));w.rotation.z=1.5708;P('#c8ced4',x,.32,z,.24,.14,.14)}
+  g.add(fb);g.userData.fallback=fb;
+ }
+ // Driver seated inside front cabin with hands reaching toward the handlebar and head below roof
+ const d=person('#b08a50','#4a4030',0,-.14,.42);
+ sit(d);
+ d.a[0].rotation.set(-1.25,0,.15);
+ d.a[1].rotation.set(-1.25,0,-.15);
+ g.add(d);g.userData.driver=d;
+ sc.add(g);
+ autoRides=autoRides.filter(x=>x&&x.parent);
+ autoRides.push(g);
+ if(autoTemplate){
+  applyAutoModel(g);
+ }else{
+  loadAutoModel();
+  updateAutoDbg();
+ }
+ return g;
+}
+// Helper to place the seated passenger inside the rear cabin and compute clean entry/exit positions
+const AUTO_SEAT_Z=-.68,AUTO_SEAT_Y=-.14;
+function seatInAuto(veh){
+ const a=veh.position,ry=veh.rotation.y;
+ me.position.set(a.x+Math.sin(ry)*AUTO_SEAT_Z,a.y+AUTO_SEAT_Y,a.z+Math.cos(ry)*AUTO_SEAT_Z);
+ me.rotation.y=ry;
+ sit(me);
+ me.a[0].rotation.x=me.a[1].rotation.x=-.45;
+}
+function initAutoHeading(veh,pts){
+ if(!pts||!pts.length)return;
+ const a=veh.position;
+ for(const[x,z]of pts){
+  if(Math.hypot(x-a.x,z-a.z)>.05){veh.rotation.y=Math.atan2(x-a.x,z-a.z);break}
+ }
+}
+function exitAutoPos(veh,groundY,isOk){
+ const a=veh.position,ry=veh.rotation.y;
+ for(const side of[1.45,-1.45]){
+  const ex=a.x+Math.cos(ry)*side,ez=a.z-Math.sin(ry)*side;
+  if(isOk(ex,ez))return[ex,groundY,ez];
+ }
+ return[a.x,groundY,a.z];
+}
 const STAND={'घाट':[32,-68],'विश्वनाथ मंदिर':[-30,-100],'धर्मशाला':[65,-100],'रेलवे स्टेशन':[93,-193],'बड़ा बाज़ार':[12,-157]};for(let i=0;i<12;i++)ride3().position.set(92+(i%6)*4,8,-200-(i/6|0)*5);sign('ऑटो पार्किंग',102,-226);scene.children[scene.children.length-1].position.y=12.5;
 for(const[x,z]of Object.values(STAND))ride3().position.set(x+3,8,z);
 const auto=ride3();auto.visible=false;let path=null,ticket='',going=0;
@@ -716,7 +893,7 @@ function townUse(){const p=me.position,d=(x,z)=>Math.hypot(p.x-x,p.z-z),st=town.
   if(e.k=='prasad')return menu('प्रसाद काउंटर','भोग लगाइए',[['लड्डू प्रसाद – ₹50',()=>{if(!pay(50))return;shut();if(food)me.a[0].remove(food);const g=new T.Group();part(g,head,'#f2a81d',0,0,0,.7,.7,.7);food=hand(me.a[0],g);eat=3;stam=Math.min(100,stam+10);sfx('eat');say('प्रसाद ग्रहण किया')}]]);
   const used=['दीया','फूल माला','अगरबत्ती','गंगाजल लोटा'].filter(n=>bag[n]>0);used.forEach(n=>bag[n]--);if(used.length)hold(used[0]);aarti=6.5;me.rotation.y=Math.PI;tune(e.kind);town.seen.add(e.n);return say((GREET[e.kind]||'')+'! '+(used.length?'पूजा संपन्न':'दर्शन हुए. पूजा के लिए काउंटर से सामग्री लें'))}
  const at=Object.keys(town.stops).find(k=>d(...town.stops[k])<4.5||(k=='रेलवे स्टेशन'&&p.x<-15&&p.x>-39&&p.z>28&&p.z<46));
- if(at)return menu('ऑटो स्टैंड','कहाँ चलेंगे?',Object.keys(town.stops).filter(k=>k!=at).map(k=>[k+' – ₹60',()=>{if(!pay(60))return;shut();seated=false;const[x,z]=town.stops[k];town.path=drive(town.pts.slice(1).map((v,i)=>[town.pts[i],v]),[p.x,p.z],[x,z]);town.auto.position.set(p.x,0,p.z);town.auto.visible=true;say(k+' की ओर')}]));
+ if(at)return menu('ऑटो स्टैंड','कहाँ चलेंगे?',Object.keys(town.stops).filter(k=>k!=at).map(k=>[k+' – ₹60',()=>{if(!pay(60))return;shut();seated=false;const[x,z]=town.stops[k];town.path=drive(town.pts.slice(1).map((v,i)=>[town.pts[i],v]),[p.x,p.z],[x,z]);town.auto.position.set(p.x,0,p.z);initAutoHeading(town.auto,town.path);town.auto.visible=true;seatInAuto(town.auto);say(k+' की ओर')}]));
  if(dorm(-37,151,8,false)||dorm(-13,151,8,true))return;
  if((town.riv&&p.y<-.2)||town.pit&&Math.abs(p.x-town.pit[0])<town.pit[2]&&p.z<town.pit[1]+7&&p.z>town.pit[1]){const used=['दीया','फूल माला','अगरबत्ती','गंगाजल लोटा'].filter(n=>bag[n]>0);used.forEach(n=>bag[n]--);if(bag['आरती थाली']){if(!plate)plate=hand(me.a[1],item('आरती थाली'));used.push('आरती थाली')}if(!used.length)return say('घाट की आरती के दर्शन हुए. पूजा के लिए सामग्री खरीदें');hold(used[0]);aarti=6;me.rotation.y=Math.PI;sfx('splash');ring();return say('घाट पर पूजन हुआ: '+used.join(', '))}
  const h=town.spots.find(q=>d(q.x,q.z)<19);if(h){town.seen.add(h.n);const g=GREET[KIND[h.n]]||'';if(g){ring();speak(g)}return menu(h.n,(g?g+'! ':'')+town.name+': '+STORY[town.name]+' ('+town.seen.size+'/'+town.spots.length+' जगहें देखीं)',[])}
@@ -726,7 +903,7 @@ function menu(title,note,list){acts=list.map(a=>a[1]);open=-1;$('shop').classLis
 const pay=n=>money>=n?(money-=n,true):(say('पैसे कम हैं'),false),shut=()=>$('shop').classList.add('off');
 function city(){const p=me.position,d=(x,z)=>Math.hypot(p.x-x,p.z-z);
  const here=Object.keys(STAND).find(k=>d(STAND[k][0]+3,STAND[k][1])<4);
- if(here){menu('ऑटो स्टैंड','कहाँ चलेंगे?',Object.keys(STAND).filter(k=>k!=here).map(k=>{const[x,z]=STAND[k],fare=Math.round((Math.abs(x-p.x)+Math.abs(z-p.z))/50)*25+50;return[k+' – ₹'+fare,()=>{if(!pay(fare))return;shut();seated=false;path=drive(VROAD,[p.x,p.z],[x,z]);auto.position.set(p.x,8,p.z);auto.visible=true;say(k+' की ओर')}]}));return true}
+ if(here){menu('ऑटो स्टैंड','कहाँ चलेंगे?',Object.keys(STAND).filter(k=>k!=here).map(k=>{const[x,z]=STAND[k],fare=Math.round((Math.abs(x-p.x)+Math.abs(z-p.z))/50)*25+50;return[k+' – ₹'+fare,()=>{if(!pay(fare))return;shut();seated=false;path=drive(VROAD,[p.x,p.z],[x,z]);auto.position.set(p.x,8,p.z);initAutoHeading(auto,path);auto.visible=true;seatInAuto(auto);say(k+' की ओर')}]}));return true}
  if(dorm(0,0,0,false)||dorm(35,0,0,true))return true;
  if(d(42,-207)<3.5){speak('नमस्ते, कहाँ का टिकट चाहिए?');menu('टिकट खिड़की','कहाँ का टिकट चाहिए?',Object.entries(CITIES).filter(e=>e[0]!='वाराणसी'&&e[0]!='ऋषिकेश').map(([c,v])=>[c+' – ₹'+v,()=>book(c)]));return true}
  if(d(78,-207)<3.5){speak(tk?'आपकी ट्रेन प्लेटफ़ॉर्म एक पर है':'टिकट बाईं खिड़की पर मिलेगा');menu('पूछताछ',tk?'आपका कोच '+tk.coach+', सीट '+tk.no+'. ट्रेन प्लेटफ़ॉर्म 1 पर है.':'टिकट खिड़की बाईं ओर है. ट्रेन प्लेटफ़ॉर्म 1 पर है.',[]);return true}
@@ -794,7 +971,7 @@ function loop(){requestAnimationFrame(loop);const now=performance.now();if(pause
  if(trip){let x=(keys.KeyD|0)-(keys.KeyA|0)+joy.x,z=(keys.KeyS|0)-(keys.KeyW|0)+joy.y;yaw+=(turn+(keys.ArrowLeft|0)-(keys.ArrowRight|0))*dt*1.8;const n=Math.max(1,Math.hypot(x,z)),s=Math.sin(yaw),c=Math.cos(yaw),fast=(run||keys.ShiftLeft)&&(x||z),sp=fast?6.5+stam*.025:5,k=1-Math.exp(-dt*9);x/=n;z/=n;
   vx+=((x*c+z*s)*sp-vx)*k;vz+=((z*c-x*s)*sp-vz)*k;if(riding)vx=vz=0;const v=Math.hypot(vx,vz),ok=(x,z)=>{const g=gy(x,z,p.y),P=town.pit;return !wet(x,z)&&Math.abs(x)<120&&z>-200&&z<136&&g-p.y<.65&&p.y-g<.75&&!(P&&Math.abs(x-P[0])<P[2]&&z<P[1]+4&&z>P[1]-12)&&!town.W.some(w=>(w.length<5||(p.y+.2<w[4]&&p.y+.2>w[5]))&&x>w[0]-.35&&x<w[1]+.35&&z>w[2]-.35&&z<w[3]+.35)};
   if(ok(p.x+vx*dt,p.z))p.x+=vx*dt;if(ok(p.x,p.z+vz*dt))p.z+=vz*dt;if(!riding)p.y+=(gy(p.x,p.z,p.y)-p.y)*Math.min(1,dt*18);if(v>.5)me.rotation.y=Math.atan2(vx,vz);ph+=v*dt*2.4;pose(me,ph,v>.2?.6:0);hands(dt,t);stam=T.MathUtils.clamp(stam+dt*(fast?-1.2:.6),0,100);boost=Math.max(0,boost-dt);me.visible=!first;sounds(dt,p,v);
-  if(town.path){const[x,z]=town.path[0],a=town.auto.position,dx=x-a.x,dz=z-a.z,l=Math.hypot(dx,dz),m=dt*18;if(l<=m){a.x=x;a.z=z;town.path.shift()}else{a.x+=dx/l*m;a.z+=dz/l*m;town.auto.rotation.y=me.rotation.y=Math.atan2(dx,dz)}p.set(a.x,.3,a.z);vx=vz=0;sit(me);if(!town.path.length){town.path=null;town.auto.visible=false;p.y=0;say('पहुँच गए')}}
+  if(town.path){const[x,z]=town.path[0],a=town.auto.position,dx=x-a.x,dz=z-a.z,l=Math.hypot(dx,dz),m=dt*18;if(l<=m){a.x=x;a.z=z;town.path.shift()}else{a.x+=dx/l*m;a.z+=dz/l*m;const ty=Math.atan2(dx,dz),df=Math.atan2(Math.sin(ty-town.auto.rotation.y),Math.cos(ty-town.auto.rotation.y));town.auto.rotation.y+=df*Math.min(1,dt*12)}vx=vz=0;seatInAuto(town.auto);if(!town.path.length){town.path=null;town.auto.visible=false;p.set(...exitAutoPos(town.auto,0,ok));say('पहुँच गए')}}
   if(v>.5)seated=false;if(seated){sit(me);p.y=gy(p.x,p.z,p.y)-.5}
   town.priests.forEach(q=>{const on=seated||aarti>0;q.a[1].rotation.set(on?-2+Math.sin(t*1.6)*.7:-.5,0,on?Math.cos(t*1.6)*.7:0);q.a[0].rotation.x=on?-1.2:0});
   if(riding){sit(me);if(moving){moving+=dt;const m=moving>2?Math.min(14,(moving-2)*5)*dt:0;train.position.x-=m;p.x-=m}}
@@ -810,7 +987,7 @@ function loop(){requestAnimationFrame(loop);const now=performance.now();if(pause
  else{const nx=p.x+vx*dt,nz=p.z+vz*dt,ok=(x,z)=>!blocked(x,z,p.y+.2)&&ground(x,z,p.y)-p.y<.65&&!(z<-211&&x>28&&x<47&&p.y-ground(x,z,p.y)>.9);if(ok(nx,p.z))p.x=nx;if(ok(p.x,nz))p.z=nz;
   const h=ground(p.x,p.z,p.y);vy-=18*dt;p.y+=vy*dt;if(p.y<=h||(vy<=0&&p.y-h<.45)){p.y+=(h-p.y)*Math.min(1,dt*18);vy=0}
   ph+=v*dt*2.4;if(seated){p.y=h-.55;sit(me)}else pose(me,ph,v>.2?Math.min(.9,v*.14):Math.sin(t*2)*.03)}
- if(path){const[x,z]=path[0],a=auto.position,dx=x-a.x,dz=z-a.z,l=Math.hypot(dx,dz),m=dt*16;if(l<=m){a.x=x;a.z=z;path.shift()}else{a.x+=dx/l*m;a.z+=dz/l*m;auto.rotation.y=me.rotation.y=Math.atan2(dx,dz)}p.set(a.x,8.3,a.z);sit(me);if(!path.length){path=null;auto.visible=false;p.set(a.x,8,a.z);say('पहुँच गए')}}
+ if(path){const[x,z]=path[0],a=auto.position,dx=x-a.x,dz=z-a.z,l=Math.hypot(dx,dz),m=dt*16;if(l<=m){a.x=x;a.z=z;path.shift()}else{a.x+=dx/l*m;a.z+=dz/l*m;const ty=Math.atan2(dx,dz),df=Math.atan2(Math.sin(ty-auto.rotation.y),Math.cos(ty-auto.rotation.y));auto.rotation.y+=df*Math.min(1,dt*12)}seatInAuto(auto);if(!path.length){path=null;auto.visible=false;p.set(...exitAutoPos(auto,8,(ex,ez)=>!blocked(ex,ez,8.2)));say('पहुँच गए')}}
  mob(dt);if(riding&&p.z<-200){vx=vz=0;p.z=train.position.z-225.5;sit(me);if(moving){moving+=dt;const m=moving>2?Math.min(14,(moving-2)*5)*dt:0;train.position.x+=m;p.x+=m}}sounds(dt,p,v);
  me.visible=!first;
  const head=V(p.x,p.y+1.6,p.z),dir=V(s*Math.cos(pitch),Math.sin(pitch),c*Math.cos(pitch));
